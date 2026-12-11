@@ -53,6 +53,8 @@ var qcentersize = R.random_int(14,24);
 var qlinethickness = R.random_int(9,12);
 var qreveal = R.random_int(0,9) < 1 ? "half" : "full";
 var qmatwidth = R.random_int(50,100);
+var qlayers = 12;
+if(new URLSearchParams(window.location.search).get('l')){qlayers = parseInt(new URLSearchParams(window.location.search).get('l'))};
 if(new URLSearchParams(window.location.search).get('pt')){qpetals = parseInt(new URLSearchParams(window.location.search).get('pt'))};
 if(new URLSearchParams(window.location.search).get('ps')){qpetalshape = new URLSearchParams(window.location.search).get('ps')};
 if(new URLSearchParams(window.location.search).get('rv')){qreveal = new URLSearchParams(window.location.search).get('rv')};
@@ -65,7 +67,7 @@ definitions = [
         id: "layers",
         name: "Layers",
         type: "number",
-        default: 12,
+        default: qlayers,
         options: {
             min: 6,
             max: 24,
@@ -793,11 +795,21 @@ function cpArea(paths){
     for (var i=0;i<paths.length;i++) a += ClipperLib.Clipper.Area(paths[i]);
     return Math.abs(a)/(CLIP_SCALE*CLIP_SCALE);
 }
-// Remove every shape in the list of Clipper path groups from sheet z, in one pass
+// Remove every shape in the list of Clipper path groups from sheet z, in one pass.
+// The cuts are merged first and only their outer edges are kept, so any paper they would
+// enclose is cut away with them: no layer can end up with a loose island. Cuts too small
+// or too thin to make cleanly are dropped.
+function outersOnly(paths){
+    return paths.filter(function(p){ return ClipperLib.Clipper.Orientation(p); });
+}
 function cutAll(z, groups){
     if (groups.length == 0) return;
+    var minArea = 2*unitsPerMM*unitsPerMM, thin = 0.25*unitsPerMM;
+    var cuts = outersOnly(cpBool(groups, [], ClipperLib.ClipType.ctUnion)).filter(function(p){
+        return cpArea([p]) >= minArea && cpOffset([p], -thin).length > 0;
+    });
     var _old = sheet[z];
-    var sol = cpBool([_toClipperPaths(sheet[z])], groups, ClipperLib.ClipType.ctDifference);
+    var sol = cpBool([_toClipperPaths(sheet[z])], [cuts], ClipperLib.ClipType.ctDifference);
     sheet[z] = _fromClipperPaths(sol);
     _old.remove();
 }
@@ -919,7 +931,7 @@ silhouette[0] = toCP(new Path.Circle(center, r0));
 for (var k=1; k<=numRings; k++){
     var parts = [silhouette[k-1]];
     for (var i=0; i<rings[k].n; i++) parts.push(toCP(petal(k,i)));
-    silhouette[k] = cpBool(parts, [], ClipperLib.ClipType.ctUnion);
+    silhouette[k] = outersOnly(cpBool(parts, [], ClipperLib.ClipType.ctUnion)); // fill the pockets between rings
 }
 }
 function petalLayer(z){
