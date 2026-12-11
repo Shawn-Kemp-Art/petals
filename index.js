@@ -1178,15 +1178,24 @@ function flowerCuts(k, cuts, main){
         for (var i=0; i<rings[k+1].n; i++) if (!halfHidden(k+1,i)) ornament(k+1, i, [], cuts);
     }
 }
-// A cut that comes within a line's width of the frame is carried out to it, so no strip of
-// paper thinner than a line is left along the inside edge of the frame.
+// Paper left between a cut and the frame that is thinner than a line is cut away with it,
+// following the edge of the cut, so the opening meets the frame cleanly instead of leaving
+// a sliver (and a second, inner edge) along it.
 function reachFrame(groups){
     if (groups.length == 0) return groups;
-    var e = framewidth + line;
-    var zone = toCP(new Path.Rectangle(new Point(e, e), new Size(wide-2*e, high-2*e)));
+    var round = $fx.getParam('aspectratio') == "circle";
+    var opening = round ? new Path.Circle(new Point(wide/2, wide/2), wide/2-framewidth)
+                        : new Path.Rectangle(new Point(framewidth, framewidth), new Size(wide-2*framewidth, high-2*framewidth));
+    var interior = toCP(opening);
     var all = cpBool(groups, [], ClipperLib.ClipType.ctUnion);
-    var grown = cpBool([cpOffset(all, line*1.05)], [zone], ClipperLib.ClipType.ctDifference);
-    return [all, grown];
+    var paperLeft = cpBool([interior], [all], ClipperLib.ClipType.ctDifference);
+    var r = line*0.42; // a full line of paper survives this; anything thinner does not
+    var kept = cpOffset(cpOffset(paperLeft, -r), r);
+    var thin = outersOnly(cpBool([paperLeft], [kept], ClipperLib.ClipType.ctDifference));
+    // only the thin pieces that touch the frame
+    var near = cpBool([interior], [cpOffset(interior, -line*0.25)], ClipperLib.ClipType.ctDifference);
+    var edge = thin.filter(function(p){ return cpBool([[p]], [near], ClipperLib.ClipType.ctIntersection).length > 0; });
+    return edge.length ? [all, edge] : [all];
 }
 //^^^^^^^^^^^^^ END PETAL FUNCTIONS ^^^^^^^^^^^^^
 
