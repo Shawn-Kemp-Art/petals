@@ -58,6 +58,10 @@ if(new URLSearchParams(window.location.search).get('l')){qlayers = parseInt(new 
 if(new URLSearchParams(window.location.search).get('pt')){qpetals = parseInt(new URLSearchParams(window.location.search).get('pt'))};
 if(new URLSearchParams(window.location.search).get('ps')){qpetalshape = new URLSearchParams(window.location.search).get('ps')};
 if(new URLSearchParams(window.location.search).get('rv')){qreveal = new URLSearchParams(window.location.search).get('rv')};
+var qbloom = R.random_choice(["contain","fill","fill","crop"]);
+var qcorners = R.random_int(0,3) > 0 ? "yes" : "no";
+if(new URLSearchParams(window.location.search).get('bl')){qbloom = new URLSearchParams(window.location.search).get('bl')};
+if(new URLSearchParams(window.location.search).get('cn')){qcorners = new URLSearchParams(window.location.search).get('cn')};
 if(new URLSearchParams(window.location.search).get('lt')){qlinethickness = parseInt(new URLSearchParams(window.location.search).get('lt'))};
 
 
@@ -183,6 +187,20 @@ definitions = [
         options: {options: ["full","half"]},
     },
     {
+        id: "bloom",
+        name: "Flower size",
+        type: "select",
+        default: qbloom,
+        options: {options: ["contain","fill","crop"]},
+    },
+    {
+        id: "corners",
+        name: "Corner flowers",
+        type: "select",
+        default: qcorners,
+        options: {options: ["yes","no"]},
+    },
+    {
         id: "matwidth",
         name: "Mat size",
         type: "number",
@@ -295,31 +313,77 @@ sheet = []; //This will hold each layer
 var center = new Point(wide/2, high/2);
 var unitsPerMM = 100/25.4*ratio;
 var line = minOffset; // paper left between cuts
-var Rmax = Math.min(wide, high)/2 - framewidth - line*2;
+var bloom = $fx.getParam('bloom');
+var innerHalfW = wide/2 - framewidth, innerHalfH = high/2 - framewidth;
+// contain: the whole flower inside the frame. fill: out to the frame, tips trimmed on the
+// short sides. crop: big enough that the frame cuts it off and the corners fill in.
+var halo = R.random_int(0,2) > 0 && bloom != "crop"; // a ring of dots around the flower on the top layer
+var haloWidth = halo ? line*1.5 + 4*unitsPerMM : 0;
+var Rmax = Math.min(innerHalfW, innerHalfH) - line*2 - haloWidth;
+if (bloom=="fill") Rmax = Math.min(innerHalfW, innerHalfH)*1.12;
+if (bloom=="crop") Rmax = Math.hypot(innerHalfW, innerHalfH)*0.95;
 var r0 = Rmax*$fx.getParam('centersize')/100;
 var numRings = Math.max(3, Math.min(8, stacks-4));
 var base = stacks-2-numRings; // layer that holds the center; ring k sits on base+k
 var band = (Rmax-r0)/numRings;
 var shapeNames = ["round","pointed","onion"];
 var ornaments = ["arch","fan","dots","vein","archfan"];
-var rings = [];
-var n = $fx.getParam('petals'), rot = R.random_dec()*360;
-for (var k=1; k<=numRings; k++){
-    var tip = r0 + k*band;
-    if (k>1){
-        if (2*Math.PI*tip/n > band*2.3) n = n*2;
-        rot = rot + 180/n;
+
+// A flower: rings of petals around c, from radius r in to radius rOut, starting with n petals.
+// Each ring is staggered half a petal from the one inside it, and doubles its petal count
+// when the petals would get too wide.
+function makeFlower(c, r, rOut, count, n, rot){
+    var F = {center:c, r0:r, numRings:count, band:(rOut-r)/count, rings:[], silhouette:[], offset:0, main:false};
+    for (var k=1; k<=count; k++){
+        var tip = r + k*F.band;
+        if (k>1){
+            if (2*Math.PI*tip/n > F.band*2.3) n = n*2;
+            rot = rot + 180/n;
+        }
+        var shp = $fx.getParam('petalshape');
+        if (shp=="mixed") shp = R.random_choice(shapeNames);
+        F.rings[k] = {n:n, rot:rot, tip:tip, inner:(k==1 ? r*0.7 : r+(k-1)*F.band - F.band*0.5),
+                      shape:shp, orn:R.random_choice(ornaments), shoulder:0.35+R.random_dec()*0.25};
     }
-    var shp = $fx.getParam('petalshape');
-    if (shp=="mixed") shp = R.random_choice(shapeNames);
-    rings[k] = {n:n, rot:rot, tip:tip, inner:(k==1 ? r0*0.7 : r0+(k-1)*band - band*0.5),
-                shape:shp, orn:R.random_choice(ornaments), shoulder:0.35+R.random_dec()*0.25};
+    F.rings[1].orn = R.random_choice(["arch","dots","vein"]);
+    return F;
 }
-rings[1].orn = R.random_choice(["arch","dots","vein"]);
-var halo = R.random_int(0,2) > 0;
+// Point the flower functions below at flower F
+function use(F){ center = F.center; rings = F.rings; numRings = F.numRings; r0 = F.r0; band = F.band; silhouette = F.silhouette; }
+
+var mainFlower = makeFlower(center, r0, Rmax, numRings, $fx.getParam('petals'), R.random_dec()*360);
+mainFlower.main = true;
+var flowers = [mainFlower];
+var rings = mainFlower.rings;
+
+// Corner flowers: a quarter flower in each corner of the frame, centered on the corner,
+// wherever the main flower leaves room. Their outer ring shares the main flower's outer
+// layer, so they sit as high in the stack and step down fewer layers.
+var cornerRings = 0;
+if ($fx.getParam('corners')=="yes" && bloom != "crop"){
+    var reach = Rmax + haloWidth + line*3;
+    var Rc = Math.hypot(innerHalfW, innerHalfH) - reach;
+    var bandc = band*0.85;
+    var m = Math.min(numRings-1, Math.floor(Rc*0.75/bandc));
+    if (Rc > 30*unitsPerMM && m >= 2){
+        var rc0 = Rc - m*bandc;
+        var nc = Math.max(4, 2*Math.ceil(Math.PI*(rc0+bandc)/(bandc*1.8)));
+        var spin = R.random_int(0,1)*180/nc; // a petal or a gap on the diagonal
+        var corners = [[framewidth, framewidth], [wide-framewidth, framewidth], [framewidth, high-framewidth], [wide-framewidth, high-framewidth]];
+        var proto = makeFlower(center, rc0, Rc, m, nc, 0);
+        for (var q=0; q<4; q++){
+            var cp = new Point(corners[q][0], corners[q][1]);
+            var diag = Math.atan2(center.y-cp.y, center.x-cp.x)*180/Math.PI + spin;
+            var F = {center:cp, r0:rc0, numRings:m, band:proto.band, rings:[], silhouette:[], offset:numRings-m, main:false};
+            for (var k=1; k<=m; k++){ F.rings[k] = Object.assign({}, proto.rings[k]); F.rings[k].rot += diag; }
+            flowers.push(F);
+        }
+        cornerRings = m;
+    }
+}
 
 // silhouette[k]: the flower out to ring k, as Clipper paths
-var silhouette = [];
+var silhouette = mainFlower.silhouette;
 
 
 //---- Draw the Layers
@@ -368,10 +432,12 @@ for (z = 0; z < stacks; z++) {
     features.Height = ~~(high/100/ratio);
     features.Depth = stacks*0.0625;
     features.Layers = stacks;
-features.Rings = numRings;
-features.Petals = rings[1].n;
+features.Rings = mainFlower.numRings;
+features.Petals = mainFlower.rings[1].n;
 features["Petal shape"] = $fx.getParam('petalshape');
 features.Ornament = $fx.getParam('reveal');
+features["Flower size"] = bloom;
+features["Corner flowers"] = cornerRings > 0 ? cornerRings+" rings" : "none";
     for (l=stacks;l>0;l--){
     var key = "layer: "+(stacks-l+1)
     features[key] = colors[l-1].Name
@@ -805,8 +871,11 @@ function outersOnly(paths){
 function cutAll(z, groups){
     if (groups.length == 0) return;
     var minArea = 2*unitsPerMM*unitsPerMM, thin = 0.25*unitsPerMM;
-    var cuts = outersOnly(cpBool(groups, [], ClipperLib.ClipType.ctUnion)).filter(function(p){
-        return cpArea([p]) >= minArea && cpOffset([p], -thin).length > 0;
+    var merged = outersOnly(cpBool(groups, [], ClipperLib.ClipType.ctUnion));
+    // shrink and grow back by a quarter millimeter: drops any part of a cut, or pinch
+    // between two cuts, narrower than the laser can make cleanly
+    var cuts = outersOnly(cpOffset(cpOffset(merged, -thin), thin)).filter(function(p){
+        return cpArea([p]) >= minArea;
     });
     var _old = sheet[z];
     var sol = cpBool([_toClipperPaths(sheet[z])], [cuts], ClipperLib.ClipType.ctDifference);
@@ -814,6 +883,18 @@ function cutAll(z, groups){
     _old.remove();
 }
 
+// Fill any opening left in sheet z that is too small or too thin to cut cleanly
+function cleanOpenings(z){
+    var minArea = 2*unitsPerMM*unitsPerMM, thin = 0.25*unitsPerMM;
+    var sol = cpBool([_toClipperPaths(sheet[z])], [], ClipperLib.ClipType.ctUnion).filter(function(p){
+        if (ClipperLib.Clipper.Orientation(p)) return true;
+        var q = p.slice().reverse();
+        return cpArea([q]) >= minArea && cpOffset([q], -thin).length > 0;
+    });
+    var _old = sheet[z];
+    sheet[z] = _fromClipperPaths(sol);
+    _old.remove();
+}
 // Petal i of ring k, pointing out from the center
 function petal(k, i){
     var g = rings[k], step = 360/g.n, th = g.rot + i*step, half = step/2;
@@ -903,7 +984,7 @@ function ornament(k, i, top, under){
     }
 }
 // The center: concentric openings, rays and dots stepping down to the back layer
-function centerLayer(z){
+function centerCuts(z){
     var depth = base - z; // 0 for the first layer under the rings
     var outer = r0*Math.pow(0.62, depth), hole = outer*0.62;
     var cuts = [toCP(new Path.Circle(center, hole))];
@@ -924,7 +1005,7 @@ function centerLayer(z){
             for (var s=0; s<count; s++) cuts.push(toCP(new Path.Circle(polar(rr, s*360/count), dr)));
         }
     }
-    cutAll(z, cuts);
+    return cuts;
 }
 function buildSilhouettes(){
 silhouette[0] = toCP(new Path.Circle(center, r0));
@@ -935,25 +1016,48 @@ for (var k=1; k<=numRings; k++){
 }
 }
 function petalLayer(z){
-    if (silhouette.length == 0) buildSilhouettes();
     if (z==0) { solid(z); return; }          // back
     solid(z);
-    if (z <= base) { centerLayer(z); return; }
-    var k = z - base;                         // ring whose petals show on this layer (numRings+1 = top)
-    var cuts = [silhouette[k-1]];
-    var under = [];
+    var cuts = [];
+    for (var f=0; f<flowers.length; f++){
+        use(flowers[f]);
+        if (silhouette.length == 0) buildSilhouettes();
+        if (flowers[f].main && z <= base) { cuts = cuts.concat(centerCuts(z)); continue; }
+        var k = z - base - flowers[f].offset;  // ring whose petals show on this layer (numRings+1 = top)
+        if (k >= 1) flowerCuts(k, cuts, flowers[f].main);
+    }
+    use(mainFlower);
+    cutAll(z, reachFrame(cuts));
+}
+function flowerCuts(k, cuts, main){
+    cuts.push(silhouette[k-1]);
     if (k <= numRings){
         for (var i=0; i<rings[k].n; i++) if (!halfHidden(k,i)) ornament(k, i, cuts, []);
-    } else if (halo){
+    } else if (main && halo){
         var dr = 2*unitsPerMM;
         var dots = dotRow(cpOffset(silhouette[numRings], line*1.5+dr), 0, dr);
-        for (var d=0; d<dots.length; d++) cuts.push(dots[d]);
+        var e = framewidth + line*2; // leave out any dot that would run into the frame
+        for (var d=0; d<dots.length; d++){
+            var inside = dots[d].every(function(path){ return path.every(function(pt){
+                var x = pt.X/CLIP_SCALE, y = pt.Y/CLIP_SCALE;
+                return x > e && x < wide-e && y > e && y < high-e; }); });
+            if (inside) cuts.push(dots[d]);
+        }
     }
     // second step of the ring above opens into this layer
     if (k+1 <= numRings){
-        for (var i=0; i<rings[k+1].n; i++) if (!halfHidden(k+1,i)) ornament(k+1, i, [], under);
+        for (var i=0; i<rings[k+1].n; i++) if (!halfHidden(k+1,i)) ornament(k+1, i, [], cuts);
     }
-    cutAll(z, cuts.concat(under));
+}
+// A cut that comes within a line's width of the frame is carried out to it, so no strip of
+// paper thinner than a line is left along the inside edge of the frame.
+function reachFrame(groups){
+    if (groups.length == 0) return groups;
+    var e = framewidth + line;
+    var zone = toCP(new Path.Rectangle(new Point(e, e), new Size(wide-2*e, high-2*e)));
+    var all = cpBool(groups, [], ClipperLib.ClipType.ctUnion);
+    var grown = cpBool([cpOffset(all, line*1.05)], [zone], ClipperLib.ClipType.ctDifference);
+    return [all, grown];
 }
 //^^^^^^^^^^^^^ END PETAL FUNCTIONS ^^^^^^^^^^^^^
 
@@ -1058,6 +1162,7 @@ function frameIt(z,round){
         var _old = sheet[z];
         sheet[z] = clipUnite(sheet[z], frame);
         _old.remove(); frame.remove();
+        cleanOpenings(z);
          
         
         sheet[z].style = {fillColor: colors[z].Hex, strokeColor: linecolor.Hex, strokeWidth: 1*ratio,shadowColor: new Color(0,0,0,[0.3]),shadowBlur: 20,shadowOffset: new Point((stacks-z)*2.3, (stacks-z)*2.3)};
