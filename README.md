@@ -14,6 +14,8 @@ Each ring of petals sits one layer deeper than the ring outside it. A layer's op
 | Line thickness | `lt` | Paper left between cuts, in hundredths of an inch |
 | Ornament | `rv` | `full`, or `half`: one side shows only the bare petals |
 
-Layers, palettes, size, mat, frame color and aspect ratio work as in the other generators (`c`, `c1` to `c3`, `s`, `aspect`).
+Layers (`l`), palettes, size, mat, frame color and aspect ratio work as in the other generators (`c`, `c1` to `c3`, `s`, `aspect`).
+
+Every layer is cut island-free: cuts are merged before they are made, and any paper they would enclose is cut away with them. Holes under 2mm² or thinner than 0.5mm are left out.
 
 Press **?** in the browser for shortcut keys.
