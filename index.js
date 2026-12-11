@@ -62,6 +62,13 @@ var qbloom = R.random_choice(["contain","fill","fill","crop"]);
 var qcorners = R.random_int(0,3) > 0 ? "yes" : "no";
 if(new URLSearchParams(window.location.search).get('bl')){qbloom = new URLSearchParams(window.location.search).get('bl')};
 if(new URLSearchParams(window.location.search).get('cn')){qcorners = new URLSearchParams(window.location.search).get('cn')};
+var qtwist = R.random_int(0,1) ? R.random_int(3,12) : 0;
+var qplacement = R.random_choice(["center","center","center","center","center","center","center","center","low","side"]);
+var qaccent = R.random_int(0,2) < 1 ? "ring" : "none";
+if(new URLSearchParams(window.location.search).get('tw')){qtwist = parseInt(new URLSearchParams(window.location.search).get('tw'))};
+if(new URLSearchParams(window.location.search).get('pc')){qplacement = new URLSearchParams(window.location.search).get('pc')};
+if(new URLSearchParams(window.location.search).get('ac')){qaccent = new URLSearchParams(window.location.search).get('ac')};
+if(new URLSearchParams(window.location.search).get('cs')){qcentersize = parseInt(new URLSearchParams(window.location.search).get('cs'))};
 if(new URLSearchParams(window.location.search).get('lt')){qlinethickness = parseInt(new URLSearchParams(window.location.search).get('lt'))};
 
 
@@ -201,6 +208,31 @@ definitions = [
         options: {options: ["yes","no"]},
     },
     {
+        id: "twist",
+        name: "Twist",
+        type: "number",
+        default: qtwist,
+        options: {
+            min: 0,
+            max: 15,
+            step: 1,
+        },
+    },
+    {
+        id: "placement",
+        name: "Placement",
+        type: "select",
+        default: qplacement,
+        options: {options: ["center","low","side"]},
+    },
+    {
+        id: "accent",
+        name: "Accent ring",
+        type: "select",
+        default: qaccent,
+        options: {options: ["none","ring"]},
+    },
+    {
         id: "matwidth",
         name: "Mat size",
         type: "number",
@@ -314,20 +346,42 @@ var center = new Point(wide/2, high/2);
 var unitsPerMM = 100/25.4*ratio;
 var line = minOffset; // paper left between cuts
 var bloom = $fx.getParam('bloom');
+var twist = $fx.getParam('twist');
+var placement = $fx.getParam('placement');
+var offCenter = placement != "center";
 var innerHalfW = wide/2 - framewidth, innerHalfH = high/2 - framewidth;
+// Off-center: the flower sits low or to one side and the frame crops the rest, like a
+// close-up of a bloom.
+if (placement=="low") center = new Point(wide/2, high/2 + innerHalfH*0.42);
+if (placement=="side") center = new Point(wide/2 + (R.random_int(0,1) ? 1 : -1)*innerHalfW*0.42, high/2);
 // contain: the whole flower inside the frame. fill: out to the frame, tips trimmed on the
 // short sides. crop: big enough that the frame cuts it off and the corners fill in.
-var halo = R.random_int(0,2) > 0 && bloom != "crop"; // a ring of dots around the flower on the top layer
+var halo = R.random_int(0,2) > 0 && bloom != "crop" && !offCenter; // a ring of dots around the flower on the top layer
 var haloWidth = halo ? line*1.5 + 4*unitsPerMM : 0;
 var Rmax = Math.min(innerHalfW, innerHalfH) - line*2 - haloWidth;
 if (bloom=="fill") Rmax = Math.min(innerHalfW, innerHalfH)*1.12;
 if (bloom=="crop") Rmax = Math.hypot(innerHalfW, innerHalfH)*0.95;
+if (offCenter){
+    Rmax = 0;
+    var fc = [[framewidth, framewidth], [wide-framewidth, framewidth], [framewidth, high-framewidth], [wide-framewidth, high-framewidth]];
+    for (var q=0; q<4; q++) Rmax = Math.max(Rmax, center.getDistance(new Point(fc[q][0], fc[q][1]))*1.1);
+}
 var r0 = Rmax*$fx.getParam('centersize')/100;
 var numRings = Math.max(3, Math.min(8, stacks-4));
 var base = stacks-2-numRings; // layer that holds the center; ring k sits on base+k
+// With many layers the center well would run out of room to step down, and its deepest
+// layers would come out blank. Add rings while they stay wide enough to carve, then widen
+// the center until it can hold the rest of the layers as steps.
+var stepW = line*1.6; // the narrowest step of paper in the center well
+function centerRoom(r){ return Math.floor(r*0.85/stepW); }
+while (base > centerRoom(r0) && numRings < 12 && (Rmax-r0)/(numRings+1) >= line*4.5){ numRings++; base--; }
+if (base > centerRoom(r0)) r0 = Math.min(Rmax*0.55, base*stepW/0.85);
 var band = (Rmax-r0)/numRings;
+// The center steps down geometrically, like the petals, unless its last step would be too
+// narrow to cut; then it steps evenly.
+var geometricCenter = r0*Math.pow(0.62, base-1)*0.38 >= stepW;
 var shapeNames = ["round","pointed","onion"];
-var ornaments = ["arch","fan","dots","vein","archfan"];
+var ornaments = ["arch","fan","dots","vein","archfan","nest","lattice","drops","scallop"];
 
 // A flower: rings of petals around c, from radius r in to radius rOut, starting with n petals.
 // Each ring is staggered half a petal from the one inside it, and doubles its petal count
@@ -338,7 +392,7 @@ function makeFlower(c, r, rOut, count, n, rot){
         var tip = r + k*F.band;
         if (k>1){
             if (2*Math.PI*tip/n > F.band*2.3) n = n*2;
-            rot = rot + 180/n;
+            rot = rot + 180/n + twist; // staggered half a petal, plus the twist
         }
         var shp = $fx.getParam('petalshape');
         if (shp=="mixed") shp = R.random_choice(shapeNames);
@@ -346,6 +400,8 @@ function makeFlower(c, r, rOut, count, n, rot){
                       shape:shp, orn:R.random_choice(ornaments), shoulder:0.35+R.random_dec()*0.25};
     }
     F.rings[1].orn = R.random_choice(["arch","dots","vein"]);
+    var forced = new URLSearchParams(window.location.search).get('or'); // testing: one ornament everywhere
+    if (forced) for (var k=1; k<=count; k++) F.rings[k].orn = forced;
     return F;
 }
 // Point the flower functions below at flower F
@@ -356,11 +412,21 @@ mainFlower.main = true;
 var flowers = [mainFlower];
 var rings = mainFlower.rings;
 
+// Accent: one ring of the main flower (and its layer) takes a color of its own
+var accentRing = 0;
+if ($fx.getParam('accent')=="ring" && numRings >= 3){
+    var ak = R.random_int(2, numRings), az = base + ak;
+    var usedHex = colors.map(function(c){ return c.Hex; });
+    var pool = newPalette.filter(function(c){ return usedHex.indexOf(c.Hex) < 0; });
+    if (pool.length == 0) pool = palette.filter(function(c){ return c.Hex != colors[az].Hex && c.Hex != colors[az-1].Hex && c.Hex != colors[az+1].Hex; });
+    if (pool.length){ colors[az] = pool[R.random_int(0, pool.length-1)]; accentRing = ak; }
+}
+
 // Corner flowers: a quarter flower in each corner of the frame, centered on the corner,
 // wherever the main flower leaves room. Their outer ring shares the main flower's outer
 // layer, so they sit as high in the stack and step down fewer layers.
 var cornerRings = 0;
-if ($fx.getParam('corners')=="yes" && bloom != "crop"){
+if ($fx.getParam('corners')=="yes" && bloom != "crop" && !offCenter){
     var reach = Rmax + haloWidth + line*3;
     var Rc = Math.hypot(innerHalfW, innerHalfH) - reach;
     var bandc = band*0.85;
@@ -437,6 +503,9 @@ features.Petals = mainFlower.rings[1].n;
 features["Petal shape"] = $fx.getParam('petalshape');
 features.Ornament = $fx.getParam('reveal');
 features["Flower size"] = bloom;
+features.Twist = twist ? twist+"° a ring" : "none";
+features.Placement = placement;
+features["Accent ring"] = accentRing ? "ring "+accentRing : "none";
 features["Corner flowers"] = cornerRings > 0 ? cornerRings+" rings" : "none";
     for (l=stacks;l>0;l--){
     var key = "layer: "+(stacks-l+1)
@@ -935,15 +1004,28 @@ function halfHidden(k, i){
     return Math.cos(th*Math.PI/180) < -0.01;
 }
 // A row of round holes following the inside edge of a shape
-function dotRow(paths, inset, radius){
+function dotRow(paths, inset, radius, spacing){
+    spacing = spacing || 3.2;
     var out = [];
     var track = fromCP(cpOffset(paths, -inset));
     var ring = track.className=='CompoundPath' ? track.children : [track];
     for (var c=0; c<ring.length; c++){
-        var len = ring[c].length, count = Math.floor(len/(radius*3.2));
+        var len = ring[c].length, count = Math.floor(len/(radius*spacing));
         for (var d=0; d<count; d++) out.push(toCP(new Path.Circle(ring[c].getPointAt(d*len/count), radius)));
     }
     return out;
+}
+// A teardrop with its round end at c (radius r) and its point at t
+function teardrop(c, r, t){
+    var dv = t.subtract(c), al = Math.acos(Math.min(0.99, r/dv.length))*180/Math.PI;
+    var u = dv.normalize(r);
+    var tri = new Path([t, c.add(u.rotate(al)), c.add(u.rotate(-al))]); tri.closed = true;
+    return cpBool([toCP(tri)], [toCP(new Path.Circle(c, r))], ClipperLib.ClipType.ctUnion);
+}
+// True when shape keeps at least a line of paper from every shape in placed
+function clearOf(placed, shape){
+    if (placed.length == 0) return true;
+    return cpBool([cpOffset(shape, line*0.95)], placed, ClipperLib.ClipType.ctIntersection).length == 0;
 }
 // Ornament for one petal: cuts in the petal's own layer (top) and in the layer under it (under)
 function ornament(k, i, top, under){
@@ -975,6 +1057,49 @@ function ornament(k, i, top, under){
         if (g.orn=="archfan") keep(top, cpBool([inner], [cpOffset(inner, -line*0.6)], ClipperLib.ClipType.ctDifference));
         var slits = cpBool([fan], spokes, ClipperLib.ClipType.ctDifference);
         keep(top, slits);
+    } else if (g.orn=="nest"){
+        // a smaller copy of the petal inside it, and a smaller one again a layer down
+        var anchor = polar(g.tip - band*0.3, th);
+        var copy1 = petal(k, i); copy1.scale(0.5, anchor);
+        var top1 = cpBool([toCP(copy1)], [inner], ClipperLib.ClipType.ctIntersection);
+        keep(top, top1);
+        var copy2 = petal(k, i); copy2.scale(0.27, anchor);
+        keep(under, cpBool([toCP(copy2)], [cpOffset(top1, -line)], ClipperLib.ClipType.ctIntersection));
+    } else if (g.orn=="lattice"){
+        // crosshatch: a grid of small diamonds, turned to the petal
+        var sq = Math.max(3*unitsPerMM, band*0.15), pitch = sq + line;
+        var c0 = polar(g.tip - band*0.5, th);
+        var span = Math.ceil(band*0.9/pitch);
+        for (var a=-span; a<=span; a++) for (var b2=-span; b2<=span; b2++){
+            if (Math.hypot(a, b2)*pitch > band*0.95) continue;
+            var cell = new Path.Rectangle(new Point(a*pitch - sq/2, b2*pitch - sq/2), new Size(sq, sq));
+            cell.rotate(45 + th, new Point(0,0)); cell.translate(c0);
+            keep(top, cpBool([toCP(cell)], [inner], ClipperLib.ClipType.ctIntersection));
+        }
+    } else if (g.orn=="drops"){
+        // teardrops fanning out toward the tip: one, or three where the petal is wide enough
+        var placed = [], placedR = 0;
+        var len = band*0.42;
+        var specs = [[0, 0.62], [-0.3, 0.68], [0.3, 0.68]];
+        for (var d=0; d<specs.length; d++){
+            var a = th + specs[d][0]*360/g.n, rad = g.tip - band*specs[d][1];
+            // side drops are sized to fit beside the middle one with a line of paper between
+            var rr = d==0 ? Math.max(1.8*unitsPerMM, band*0.13) : Math.min(band*0.11, 0.3*2*Math.PI*rad/g.n - line*1.2 - placedR);
+            if (d==0) placedR = rr;
+            if (rr < 1.6*unitsPerMM) continue;
+            var drop = cpBool([teardrop(polar(rad, a), rr, polar(rad + len*(d==0 ? 1 : 0.8), a))], [inner], ClipperLib.ClipType.ctIntersection);
+            if (!drop.length || cpArea(drop) < Math.pow(2.5*unitsPerMM,2) || !clearOf(placed, drop)) continue;
+            placed.push(drop);
+            keep(top, drop);
+            keep(under, cpOffset(drop, -line*1.2));
+        }
+    } else if (g.orn=="scallop"){
+        // the opening's edge bitten into a row of scallops
+        var sr = Math.max(2*unitsPerMM, band*0.11);
+        var bumps = dotRow(vis, line + sr*0.2, sr, 1.85);
+        var scal = cpBool([inner], bumps, ClipperLib.ClipType.ctDifference);
+        keep(top, scal);
+        keep(under, cpOffset(scal, -line*1.2));
     } else if (g.orn=="dots"){
         var dots = dotRow(vis, line+dot, dot);
         for (var d=0; d<dots.length; d++) keep(top, cpBool([dots[d]], [cpOffset(inner, -dot*0.4)], ClipperLib.ClipType.ctDifference));
@@ -986,9 +1111,13 @@ function ornament(k, i, top, under){
 // The center: concentric openings, rays and dots stepping down to the back layer
 function centerCuts(z){
     var depth = base - z; // 0 for the first layer under the rings
-    var outer = r0*Math.pow(0.62, depth), hole = outer*0.62;
+    var outer, hole;
+    if (geometricCenter){ outer = r0*Math.pow(0.62, depth); hole = outer*0.62; }
+    else { outer = r0*(1 - 0.85*depth/base); hole = r0*(1 - 0.85*(depth+1)/base); }
     var cuts = [toCP(new Path.Circle(center, hole))];
-    if (depth % 2 == 0){
+    if (outer - hole < line*3.5){
+        // too narrow to carve: a plain step
+    } else if (depth % 2 == 0){
         var count = Math.max(8, Math.floor(2*Math.PI*(hole+outer)/2/(line*2.2)));
         for (var s=0; s<count; s++){
             var a = s*360/count;
